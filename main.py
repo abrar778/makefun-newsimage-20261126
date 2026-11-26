@@ -2,11 +2,12 @@
 """news-image-20261126 -- "Sum up 26 November's world news in one image".
 
 Renders a broadsheet-newspaper front page for Thursday, 26 November 2026
-as a single PNG (1024x1024, < 1 MiB), using only the Python 3.13 standard
-library: a zlib+struct PNG writer and a hand-rolled 5x7 bitmap font.
+as a single deterministic PNG (1024x1024, < 1 MiB) using only the Python
+3.13 standard library: a zlib+struct PNG writer and a hand-rolled 5x7
+bitmap font. No randomness, no clock, no network -- two runs on the same
+interpreter produce byte-identical files.
 
-Deterministic: no randomness, no clock, no network. Output path comes from
-MAKEFUN_OUTPUT_DIR (default /output).
+Output path comes from MAKEFUN_OUTPUT_DIR (default /output).
 
 Truncation guarantee: every string is wrapped by full-word, pixel-measured
 wrap(); nothing is ever dropped, clipped or dash-cut. Brief-grid copy is
@@ -32,7 +33,7 @@ RULE_LT = (203, 195, 179)
 CREAM_TXT = (240, 234, 220)
 
 # ----------------------------------------------------------------------------
-# 5x7 bitmap font, bit 4 = leftmost pixel column
+# 5x7 bitmap font; bit 4 of each byte is the leftmost pixel column.
 # ----------------------------------------------------------------------------
 FONT = {
     'A': [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
@@ -93,10 +94,11 @@ FONT = {
     '=': [0, 0, 0x1F, 0, 0x1F, 0, 0],
 }
 
-GW, GH = 5, 7
+GW, GH = 5, 7  # glyph cell: 5 pixels wide, 7 pixels tall
 
 
 def sanitize(s):
+    """Fold typographic Unicode into glyphs the font actually has."""
     rep = {'\u2019': "'", '\u2018': "'", '\u201c': '"', '\u201d': '"',
            '\u2014': '-', '\u2013': '-', '\u2026': '...', '\u00a0': ' ',
            '\u20ac': 'EUR'}
@@ -110,6 +112,7 @@ def sanitize(s):
 
 
 def char_w(ch, scale, bold):
+    # Bold double-strikes glyphs (1px offset) and drops inter-char spacing.
     g = GW + 2 if bold else GW + 1
     if ch == ' ':
         g += 1
@@ -121,6 +124,7 @@ def text_w(s, scale, bold=False):
 
 
 def draw_text(px, x, y, s, scale=1, color=INK, bold=False):
+    """Draw s at (x, y); return the pen x after the last glyph."""
     cx = x
     for ch in sanitize(s):
         rows = FONT[ch]
@@ -267,8 +271,10 @@ check_brief_copy()
 # Primitives
 # ----------------------------------------------------------------------------
 def fill_rect(px, x0, y0, w, h, color):
-    x0 = max(0, x0); y0 = max(0, y0)
-    x1 = min(W, x0 + w); y1 = min(H, y0 + h)
+    x0 = max(0, x0)
+    y0 = max(0, y0)
+    x1 = min(W, x0 + w)
+    y1 = min(H, y0 + h)
     for yy in range(y0, y1):
         row = px[yy]
         for xx in range(x0, x1):
@@ -318,6 +324,7 @@ def lead_photo(px, x0, y0, w, h):
     fill_rect(px, ix0, sea_y, iw, iy0 + ih - sea_y, PHOTO_SEA)
     hline(px, ix0, ix0 + iw, sea_y, (72, 96, 122), 1)
     gcx, gcy, r = ix0 + int(iw * 0.27), sea_y, int(ih * 0.42)
+    # Globe disc (filled), then latitude chords and longitude meridians.
     for dy in range(-r, r + 1):
         dx = int((r * r - dy * dy) ** 0.5)
         fill_rect(px, gcx - dx, gcy + dy, 2 * dx + 1, 1, (50, 60, 78))
@@ -334,6 +341,7 @@ def lead_photo(px, x0, y0, w, h):
             if 0 <= yy < H:
                 px[yy][gcx - mdx] = (86, 99, 121)
                 px[yy][gcx + mdx] = (86, 99, 121)
+    # Tariff bar chart along the waterline.
     base = iy0 + int(ih * 0.87)
     heights = (0.30, 0.52, 0.40, 0.70)
     labels = ('5%', '10%', '15%', '20%')
@@ -345,6 +353,7 @@ def lead_photo(px, x0, y0, w, h):
         fill_rect(px, bx + i * (bar_w + gap), base - bh, bar_w, bh, RED)
         draw_text(px, bx + i * (bar_w + gap), base - bh - 15, labels[i], 2, CREAM_TXT)
     hline(px, bx - 6, bx + 3 * (bar_w + gap) + bar_w + 4, base + 1, (86, 99, 121), 1)
+    # Caption strip along the bottom of the photo.
     cy = y0 + h - 25
     fill_rect(px, ix0, cy, iw, 20, (12, 14, 18))
     draw_text(px, ix0 + 8, cy + 3, LEAD['caption'], 2, CREAM_TXT)
@@ -436,7 +445,7 @@ def footer(px, y):
     lw, mw, rw = (text_w(left, scale), text_w(mid, scale, True), text_w(right, scale))
     inner = RIGHT - MARGIN
     gap = (inner - lw - mw - rw) / 2.0
-    if gap < 10:
+    if gap < 10:  # fall back to a shorter mid line if it would crowd the sides
         mid = f'{n} STORIES \u00b7 6 REGIONS'
         mw = text_w(mid, scale, True)
         gap = (inner - lw - mw - rw) / 2.0
@@ -474,6 +483,8 @@ def brief_grid_height(stories, cols, col_w):
 
 
 def render_brief(px, x0, y0, col_w, items, bottom):
+    # Wrap once up front; leftover vertical slack is spread evenly as
+    # leading between items so the column ends flush at `bottom`.
     hs = [brief_lines(h, l, col_w) for _, h, l in items]
     heights = [brief_item_height(a, b) for a, b in hs]
     total = sum(heights)
@@ -502,7 +513,7 @@ def render_brief(px, x0, y0, col_w, items, bottom):
 def write_png(path, px):
     raw = bytearray()
     for row in px:
-        raw.append(0)
+        raw.append(0)  # filter type 0 (None) per scanline
         for c in row:
             raw.extend(c)
     comp = zlib.compress(bytes(raw), 9)
